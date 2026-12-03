@@ -943,6 +943,9 @@ tr:hover td{background:rgba(0,61,165,.02);}
 var _SB_URL = 'https://ycaismhhnunrzdllaswq.supabase.co';
 var _SB_KEY = 'sb_publishable_FK6qk0rOZ4s_I_EJzdUwHQ_JZLXsSSc';
 var _SB_TOKEN = null; // JWT token do utilizador autenticado
+var _SB_REFRESH = null; // refresh token para renovar sessão automaticamente
+var _SB_TOKEN_EXP = 0;  // timestamp de expiração do token (ms)
+var _refreshTimer = null;
 var _cache = {vouchers:[],users:[],clienti:[],stazioni:[],pdv:[],messages:[],log:[],ordini:[],liquidazioni:[]};
 var _bm2Action = null;
 var _cacheLoaded = false;
@@ -960,6 +963,7 @@ function sbAuth(email, password){
 }
 
 function sbSignOut(){
+  if(_refreshTimer){ clearTimeout(_refreshTimer); _refreshTimer = null; }
   if(!_SB_TOKEN) return Promise.resolve();
   return fetch(_SB_URL+'/auth/v1/logout', {
     method: 'POST',
@@ -968,6 +972,44 @@ function sbSignOut(){
       'Authorization': 'Bearer '+_SB_TOKEN
     }
   }).catch(function(){});
+}
+
+// ── Renovação automática do token JWT ──────────────────
+function sbRefreshSession(){
+  if(!_SB_REFRESH) return;
+  fetch(_SB_URL+'/auth/v1/token?grant_type=refresh_token', {
+    method: 'POST',
+    headers: {'apikey': _SB_KEY, 'Content-Type': 'application/json'},
+    body: JSON.stringify({refresh_token: _SB_REFRESH})
+  })
+  .then(function(r){ return r.json(); })
+  .then(function(data){
+    if(data.access_token){
+      _SB_TOKEN = data.access_token;
+      if(data.refresh_token) _SB_REFRESH = data.refresh_token;
+      var expiresIn = (data.expires_in || 3600);
+      _SB_TOKEN_EXP = Date.now() + expiresIn * 1000;
+      // Agenda próxima renovação 2 minutos antes de expirar
+      var delay = Math.max((expiresIn - 120) * 1000, 30000);
+      if(_refreshTimer) clearTimeout(_refreshTimer);
+      _refreshTimer = setTimeout(sbRefreshSession, delay);
+    } else {
+      // Refresh falhou — força re-login
+      showToast('Sessione scaduta. Effettua nuovamente il login.', 'err');
+      setTimeout(function(){ logout(); }, 2000);
+    }
+  })
+  .catch(function(e){
+    console.warn('Refresh token fallito:', e);
+    // Tenta novamente em 30 segundos
+    _refreshTimer = setTimeout(sbRefreshSession, 30000);
+  });
+}
+
+function sbStartRefreshCycle(expiresIn){
+  if(_refreshTimer) clearTimeout(_refreshTimer);
+  var delay = Math.max((expiresIn - 120) * 1000, 30000);
+  _refreshTimer = setTimeout(sbRefreshSession, delay);
 }
 
 // Gerente is now stored directly in Supabase stazioni.gerente_id column
@@ -991,17 +1033,41 @@ function getStazioneGerente(stazioneId){
 }
 
 function sbFetch(path, method, body, prefer){
+  var token = _SB_TOKEN || _SB_KEY;
   var opts = {
     method: method||'GET',
     headers: {
       'apikey': _SB_KEY,
-      'Authorization': 'Bearer '+(_SB_TOKEN || _SB_KEY),
+      'Authorization': 'Bearer '+token,
       'Content-Type': 'application/json',
       'Prefer': prefer||'return=minimal'
     }
   };
   if(body) opts.body = JSON.stringify(body);
-  return fetch(_SB_URL+'/rest/v1'+path, opts);
+  return fetch(_SB_URL+'/rest/v1'+path, opts).then(function(r){
+    // Token expirado — tenta renovar e refazer a request uma vez
+    if(r.status === 401 && _SB_REFRESH){
+      return fetch(_SB_URL+'/auth/v1/token?grant_type=refresh_token', {
+        method: 'POST',
+        headers: {'apikey': _SB_KEY, 'Content-Type': 'application/json'},
+        body: JSON.stringify({refresh_token: _SB_REFRESH})
+      })
+      .then(function(rr){ return rr.json(); })
+      .then(function(data){
+        if(data.access_token){
+          _SB_TOKEN = data.access_token;
+          if(data.refresh_token) _SB_REFRESH = data.refresh_token;
+          sbStartRefreshCycle(data.expires_in || 3600);
+          // Refaz a request original com o novo token
+          opts.headers['Authorization'] = 'Bearer '+_SB_TOKEN;
+          return fetch(_SB_URL+'/rest/v1'+path, opts);
+        }
+        return r; // retorna o 401 original se refresh falhou
+      })
+      .catch(function(){ return r; });
+    }
+    return r;
+  });
 }
 
 function sbLoad(path, method){
@@ -1483,6 +1549,10 @@ function doLogin(){
       return;
     }
     _SB_TOKEN = data.access_token;
+    if(data.refresh_token) _SB_REFRESH = data.refresh_token;
+    var expiresIn = data.expires_in || 3600;
+    _SB_TOKEN_EXP = Date.now() + expiresIn * 1000;
+    sbStartRefreshCycle(expiresIn);
     if(btn) btn.textContent='Caricamento dati...';
 
     loadAllData(function(){
