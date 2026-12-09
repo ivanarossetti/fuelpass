@@ -2608,29 +2608,98 @@ function stPrint(saveAsPdf){
 // ══════════════════════════════════════════════════════
 // CLIENTI
 // ══════════════════════════════════════════════════════
+var _clSort='nome', _clDir='asc', _clQ='';
+
 function pgClienti(el){
-  var cs=getClientiByUser(),vs=getVouchersByUser();
-  var rows=cs.map(function(c){
+  el.innerHTML='<div class="ph"><div class="ph-ic">&#128101;</div>'
+    +'<div class="ph-tx"><h2>Clienti</h2><p>Aziende e privati che acquistano voucher</p></div>'
+    +'<div class="ph-ac"><button class="btn btn-bl" onclick="openCliente()">+ Nuovo Cliente</button></div></div>'
+    +'<div class="card" style="margin-bottom:14px;"><div style="padding:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">'
+    +'<input type="text" id="cl_search" placeholder="&#128269; Cerca cliente per nome, ragione sociale, P.IVA, SDI, citt&agrave;..." value="'+escA(_clQ)+'" oninput="_clQ=this.value;clRender()" style="flex:1;min-width:240px;padding:9px 12px;border:1.5px solid var(--gbd);border-radius:8px;font-size:13px;font-family:Inter,sans-serif;outline:none;"/>'
+    +'<select id="cl_sortsel" onchange="clSetSort(this.value)" style="padding:9px 10px;border:1.5px solid var(--gbd);border-radius:8px;font-size:12px;background:var(--gpl);color:var(--gmd);outline:none;">'
+    +'<option value="nome_asc">Nome A-Z</option><option value="nome_desc">Nome Z-A</option>'
+    +'<option value="vouchers_desc">Pi&ugrave; voucher</option><option value="saldo_desc">Saldo maggiore</option></select>'
+    +'<span id="cl_count" style="font-size:12px;color:var(--gr);"></span>'
+    +'</div></div>'
+    +'<div class="card"><table><thead><tr>'
+    +'<th class="sort-th" onclick="clSort(\'nome\')" style="cursor:pointer;">Nome / Ragione Sociale<span id="cl_arr_nome" style="font-size:9px;color:var(--glt);"></span></th>'
+    +'<th class="sort-th" onclick="clSort(\'piva\')" style="cursor:pointer;">P.IVA / CF<span id="cl_arr_piva" style="font-size:9px;color:var(--glt);"></span></th>'
+    +'<th>Cod. SDI</th><th>Sede</th>'
+    +'<th class="sort-th" onclick="clSort(\'vouchers\')" style="cursor:pointer;">Voucher<span id="cl_arr_vouchers" style="font-size:9px;color:var(--glt);"></span></th>'
+    +'<th class="sort-th" onclick="clSort(\'saldo\')" style="cursor:pointer;">Saldo<span id="cl_arr_saldo" style="font-size:9px;color:var(--glt);"></span></th>'
+    +'<th>Azioni</th></tr></thead><tbody id="cl_body"></tbody></table></div>';
+  clRender();
+}
+
+function clSort(f){
+  if(_clSort===f) _clDir=(_clDir==='asc'?'desc':'asc');
+  else { _clSort=f; _clDir=(f==='vouchers'||f==='saldo')?'desc':'asc'; }
+  clRender();
+}
+function clSetSort(v){
+  var p=v.split('_'); _clSort=p[0]; _clDir=p[1]; clRender();
+}
+
+function clRender(){
+  var body=document.getElementById('cl_body'); if(!body) return;
+  var cs=getClientiByUser(), vs=getVouchersByUser();
+  var q=(_clQ||'').trim().toLowerCase();
+
+  var data=cs.map(function(c){
     var cvs=vs.filter(function(v){return v.clienteId===c.id;});
     var saldo=cvs.reduce(function(s,v){return s+(vSt(v)!=='used'?v.bal:0);},0);
+    return {c:c, n:cvs.length, saldo:saldo};
+  });
+
+  if(q){
+    data=data.filter(function(d){
+      var c=d.c;
+      var hay=[c.nome,c.rag,c.piva,c.sdi,c.ind,c.cit].filter(Boolean).join(' ').toLowerCase();
+      return hay.indexOf(q)>-1;
+    });
+  }
+
+  var dir=_clDir==='asc'?1:-1;
+  data.sort(function(a,b){
+    var r;
+    if(_clSort==='vouchers') r=a.n-b.n;
+    else if(_clSort==='saldo') r=a.saldo-b.saldo;
+    else if(_clSort==='piva') r=String(a.c.piva||'').localeCompare(String(b.c.piva||''),'it',{numeric:true});
+    else r=String(a.c.nome||'').localeCompare(String(b.c.nome||''),'it',{sensitivity:'base',numeric:true});
+    if(r===0) r=String(a.c.nome||'').localeCompare(String(b.c.nome||''),'it',{sensitivity:'base'});
+    return r*dir;
+  });
+
+  var rows=data.map(function(d){
+    var c=d.c;
     return '<tr>'
       +'<td>'+(c.logo?'<img src="'+c.logo+'" style="height:24px;max-width:55px;object-fit:contain;vertical-align:middle;margin-right:6px;border-radius:3px;">':'')
       +'<span class="fw7">'+escH(c.nome)+'</span><div style="font-size:10px;color:var(--gr)">'+escH(c.rag||'')+'</div></td>'
       +'<td class="mono" style="font-size:11px;">'+escH(c.piva||'—')+'</td>'
       +'<td class="mono" style="font-size:11px;">'+escH(c.sdi||'—')+'</td>'
       +'<td style="font-size:11px;color:var(--gr)">'+escH([c.ind,c.cit].filter(Boolean).join(', ')||'—')+'</td>'
-      +'<td><span class="badge valid">'+cvs.length+'</span></td>'
-      +'<td><strong class="c-bl">&#8364;'+saldo.toFixed(2)+'</strong></td>'
+      +'<td><span class="badge valid">'+d.n+'</span></td>'
+      +'<td><strong class="c-bl">&#8364;'+d.saldo.toFixed(2)+'</strong></td>'
       +'<td><div class="flex" style="gap:3px;">'
       +'<button class="btn btn-out btn-sm" data-cid="'+c.id+'" onclick="openCliente(this.dataset.cid)">&#9999;</button>'
       +'<button class="btn btn-red btn-sm" data-cid="'+c.id+'" onclick="deleteCliente(this.dataset.cid)">&#128465;</button>'
       +'</div></td></tr>';
   }).join('');
-  if(!cs.length)rows='<tr><td colspan="7" style="text-align:center;padding:24px;color:var(--gr);">Nessun cliente registrato</td></tr>';
-  el.innerHTML='<div class="ph"><div class="ph-ic">&#128101;</div>'
-    +'<div class="ph-tx"><h2>Clienti</h2><p>Aziende e privati che acquistano voucher</p></div>'
-    +'<div class="ph-ac"><button class="btn btn-bl" onclick="openCliente()">+ Nuovo Cliente</button></div></div>'
-    +'<div class="card"><table><thead><tr><th>Nome / Ragione Sociale</th><th>P.IVA / CF</th><th>Cod. SDI</th><th>Sede</th><th>Voucher</th><th>Saldo</th><th>Azioni</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
+
+  if(!data.length){
+    rows='<tr><td colspan="7" style="text-align:center;padding:24px;color:var(--gr);">'
+      +(q?'Nessun cliente trovato per &laquo;'+escH(_clQ)+'&raquo; &mdash; puoi crearlo con &quot;+ Nuovo Cliente&quot;':'Nessun cliente registrato')+'</td></tr>';
+  }
+  body.innerHTML=rows;
+
+  var cnt=document.getElementById('cl_count');
+  if(cnt) cnt.textContent=data.length+' di '+cs.length+' clienti';
+  ['nome','piva','vouchers','saldo'].forEach(function(f){
+    var a=document.getElementById('cl_arr_'+f);
+    if(a) a.textContent=(_clSort===f)?(_clDir==='asc'?' \u25B4':' \u25BE'):'';
+  });
+  var sel=document.getElementById('cl_sortsel');
+  if(sel){ var k=_clSort+'_'+_clDir; for(var i=0;i<sel.options.length;i++){ if(sel.options[i].value===k){sel.selectedIndex=i;break;} } }
 }
 
 // ══════════════════════════════════════════════════════
