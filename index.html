@@ -3757,23 +3757,58 @@ function generatePdfFromPrintArea(voucherCount,onDone){
     showToast('Usa Ctrl+P e seleziona "Salva come PDF"','info');
     window.print();if(onDone)onDone();return;
   }
-  showToast('Generazione PDF in corso...','info');
   var pagesArr=Array.from(pa.children);
+  var totalPages=pagesArr.length;
   var doc=new jspdf.jsPDF({orientation:'portrait',unit:'mm',format:'a4'});
-  function processPage(idx){
-    if(idx>=pagesArr.length){
-      var fname='voucher_'+today()+'_'+voucherCount+'pz.pdf';
-      doc.save(fname);showToast('PDF salvato: '+fname,'ok');
-      if(onDone)onDone();return;
+  var pageW=doc.internal.pageSize.getWidth();
+  var pageH=doc.internal.pageSize.getHeight();
+  var failed=[];
+
+  // Cattura UNA pagina isolata: nel documento clonato restano solo quella pagina,
+  // cosi' html2canvas non clona centinaia di voucher a ogni pagina (causa di crash/memoria).
+  function capture(idx,scale){
+    return html2canvas(pagesArr[idx],{
+      scale:scale,useCORS:true,backgroundColor:'#ffffff',logging:false,
+      onclone:function(d){
+        var p=d.getElementById('printArea');
+        if(p){
+          Array.from(p.children).forEach(function(c,i){ if(i!==idx) c.parentNode.removeChild(c); });
+        }
+        var app=d.getElementById('app'); if(app) app.style.display='none';
+      }
+    });
+  }
+
+  function finish(){
+    if(failed.length){
+      showToast('ATTENZIONE: '+failed.length+' pagina/e non generate ('+failed.map(function(i){return i+1;}).join(', ')+'). Riprova con meno voucher.','err');
     }
-    html2canvas(pagesArr[idx],{scale:2,useCORS:true,backgroundColor:'#ffffff'}).then(function(canvas){
-      var imgData=canvas.toDataURL('image/jpeg',0.95);
-      var pageW=doc.internal.pageSize.getWidth();
-      var pageH=doc.internal.pageSize.getHeight();
-      if(idx>0)doc.addPage();
+    var fname='voucher_'+today()+'_'+voucherCount+'pz.pdf';
+    doc.save(fname);
+    showToast('PDF salvato: '+fname+' ('+(totalPages-failed.length)+'/'+totalPages+' pagine)', failed.length?'err':'ok');
+    if(onDone)onDone();
+  }
+
+  function processPage(idx){
+    if(idx>=totalPages){ finish(); return; }
+    showToast('Generazione PDF: pagina '+(idx+1)+' di '+totalPages+'...','info');
+    function addCanvas(canvas){
+      var imgData=canvas.toDataURL('image/jpeg',0.9);
+      if(doc.getNumberOfPages()>0 && idx>0) doc.addPage();
       doc.addImage(imgData,'JPEG',0,0,pageW,pageH);
-      processPage(idx+1);
-    }).catch(function(e){console.log('canvas err',e);processPage(idx+1);});
+      canvas.width=0; canvas.height=0; // libera memoria
+    }
+    capture(idx,2).then(addCanvas).catch(function(e1){
+      console.warn('pagina '+(idx+1)+' fallita a scala 2, riprovo a 1.5',e1);
+      return capture(idx,1.5).then(addCanvas);
+    }).catch(function(e2){
+      console.error('pagina '+(idx+1)+' fallita',e2);
+      failed.push(idx);
+      // pagina bianca di segnaposto per non spostare la numerazione
+      if(idx>0) doc.addPage();
+    }).then(function(){
+      setTimeout(function(){ processPage(idx+1); },60);
+    });
   }
   processPage(0);
 }
