@@ -1445,6 +1445,13 @@ function makeHash(v){
 }
 function makeQrData(v){return JSON.stringify({id:v.id,h:makeHash(v),b:v.bal,e:v.exp});}
 function makeBarcodeData(v){return v.id+'_'+makeHash(v);}
+// Interpreta o texto de um leitor de código de barras: ID + separador qualquer (ou nenhum) + hash de 8 caracteres.
+// Leitores com layout de teclado diferente trocam o "_" por "?", "-", "'", "/" etc.
+function parseBarcodeText(raw){
+  var t=String(raw||'').trim().toUpperCase();
+  var m=t.match(/^([A-Z]{2,4}\d{4,})[^A-Z0-9]{0,2}([A-Z0-9]{8})$/);
+  return m?{id:m[1],hash:m[2]}:null;
+}
 function verifyVoucher(data){
   try{
     var d=JSON.parse(data);
@@ -1456,7 +1463,8 @@ function verifyVoucher(data){
     if(st==='expired')return{ok:false,msg:'Voucher scaduto il '+fmtDate(v.exp),v:v};
     return{ok:true,v:v};
   }catch(e){
-    var parts=data.split(/[-_']/); // aceita -, _ e ' como separador (compatibilidade pistola)
+    var pb=parseBarcodeText(data);
+    var parts=pb?[pb.id,pb.hash]:data.split(/[-_']/); // separador tolerante (compatibilidade pistola)
     if(parts.length>=2){
       var id=parts[0],hash=parts[1];
       var v2=getVouchers().find(function(x){return x.id===id;});
@@ -2416,6 +2424,8 @@ function doScan(){
   res.innerHTML='';
   var result=null;
   if(code.charAt(0)==='{'){
+    result=verifyVoucher(code);
+  } else if(!getVouchers().some(function(x){return x.id===code;}) && parseBarcodeText(code)){
     result=verifyVoucher(code);
   } else if((code.indexOf('-')>-1||code.indexOf('_')>-1||code.indexOf("'")>-1)&&code.length>6){
     result=verifyVoucher(code);
