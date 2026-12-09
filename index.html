@@ -3697,6 +3697,7 @@ function shrinkLogo(src){
         c.height=Math.max(1,Math.round(im.height*r));
         c.getContext('2d').drawImage(im,0,0,c.width,c.height);
         _logoMini[src]=c.toDataURL('image/png');
+        _logoDim[src]={w:c.width,h:c.height};
       }catch(e){ console.warn('shrinkLogo',e); }
       res();
     };
@@ -3718,8 +3719,236 @@ function printVouchers(vouchers,saveAsPdf){
   });
 }
 
+// ══════════════════════════════════════════════════════
+// PDF VETTORIALE — disegna i voucher direttamente con jsPDF (nessun html2canvas):
+// veloce, leggero e senza limiti di memoria. 4 voucher per pagina A4.
+// ══════════════════════════════════════════════════════
+var _logoDim={};
+function _pdfClean(s){ return String(s==null?'':s).replace(/[^\u0009\u000A -~ -ÿ€–—‘’“”•…]/g,'?'); }
+function _hexRgb(h){ h=h.replace('#',''); return [parseInt(h.substr(0,2),16),parseInt(h.substr(2,2),16),parseInt(h.substr(4,2),16)]; }
+
+function generatePdfVector(vouchers,onDone){
+  var doc=new jspdf.jsPDF({orientation:'portrait',unit:'mm',format:'a4'});
+  var PX=0.2646;                       // 1 px CSS in mm
+  var BLUE='#003DA5', LINE='#7a9cc6';
+  var CW=91, CH=137, GAP=8, X0=10, Y0=5;
+  var logoAlias={}, logoN=0;
+
+  function col(h){ var c=_hexRgb(h); doc.setTextColor(c[0],c[1],c[2]); }
+  function fill(h){ var c=_hexRgb(h); doc.setFillColor(c[0],c[1],c[2]); }
+  function draw(h){ var c=_hexRgb(h); doc.setDrawColor(c[0],c[1],c[2]); }
+  // size in px CSS → pt
+  function font(px,style,fam){ doc.setFont(fam||'helvetica',style||'normal'); doc.setFontSize(px*0.75); }
+  function txt(s,x,y,align){ doc.text(_pdfClean(s),x,y,align?{align:align}:undefined); }
+  function tw(s){ return doc.getTextWidth(_pdfClean(s)); }
+  function hline(x1,x2,y,color,lw,dash){
+    draw(color); doc.setLineWidth(lw);
+    if(dash) doc.setLineDashPattern([0.8,0.6],0);
+    doc.line(x1,y,x2,y);
+    if(dash) doc.setLineDashPattern([],0);
+  }
+  function putLogo(src,x,y,maxW,maxH,alignX){
+    // alignX: 'left'|'right'|'center' dentro a maxW. ritorna larghezza usata
+    var d=src&&_logoDim[src], data=src&&_logoMini[src];
+    if(!d||!data) return 0;
+    var r=Math.min(maxW/d.w,maxH/d.h), w=d.w*r, h=d.h*r;
+    var px=x; if(alignX==='right') px=x+maxW-w; else if(alignX==='center') px=x+(maxW-w)/2;
+    if(!logoAlias[src]) logoAlias[src]='L'+(++logoN);
+    try{ doc.addImage(data,'PNG',px,y+(maxH-h)/2,w,h,logoAlias[src],'FAST'); }catch(e){ console.warn('logo',e); return 0; }
+    return w;
+  }
+
+  // parole con font misto (nome in grassetto + resto normale), a capo automatico
+  function flow(tokens,x,y,maxW,lh,size){
+    var cx=x, first=true;
+    tokens.forEach(function(t){
+      font(size,t.b?'bold':'normal'); col(t.c||'#222222');
+      t.s.split(/\s+/).filter(Boolean).forEach(function(wd){
+        var w=tw(wd), sp=first?0:tw(' ');
+        if(cx+sp+w>x+maxW && cx>x){ cx=x; y+=lh; sp=0; }
+        txt(wd,cx+sp,y); cx+=sp+w; first=false;
+      });
+    });
+    return y+lh;
+  }
+
+  function qrModules(text){
+    var div=document.createElement('div');
+    div.style.cssText='position:fixed;left:-9999px;top:-9999px;';
+    document.body.appendChild(div);
+    try{
+      var q=new QRCode(div,{text:text,width:75,height:75,correctLevel:QRCode.CorrectLevel.M});
+      var m=q._oQRCode, n=m.getModuleCount(), rows=[];
+      for(var r=0;r<n;r++){ var row=[]; for(var c=0;c<n;c++) row.push(m.isDark(r,c)); rows.push(row); }
+      return rows;
+    } finally { document.body.removeChild(div); }
+  }
+
+  function drawVoucher(v,x,y){
+    var emit=stazioneObj(v.emitId)||{};
+    var emitLogo=stazioneLogo(v.emitId), clLogo=clienteLogo(v.clienteId);
+    var clNome=clienteName(v.clienteId)||'';
+    var pdvList=getPdv().filter(function(p){return(v.pdvs||[]).indexOf(p.id)>-1;});
+    var kind=v.fuel==='Lavaggio'?'LAVAGGIO':v.fuel==='Lubrificanti'?'LUBRIFICANTE':'CARBURANTE';
+    var ix0=x+12*PX, ix1=x+CW-12*PX, iw=ix1-ix0;
+    var cy=y+0.5;
+
+    // 1) CABECCIAMENTO ───────────────
+    var hh=(8+36+6)*PX;
+    var logoW=emitLogo?putLogo(emitLogo,ix0,cy+8*PX,90*PX,36*PX,'left'):0;
+    var nx=ix0+(logoW?logoW+7*PX:0), mid=cy+hh/2;
+    var right='BUONO '+kind;
+    font(9,'bold'); var rW=tw(right);
+    var avail=ix1-rW-nx-2, nm=emit.nome||'ENILIVE', fs=9;
+    font(fs,'bold'); while(tw(nm)>avail && fs>5){ fs-=0.5; font(fs,'bold'); }
+    var hasRag=emit.rag&&emit.rag!==emit.nome;
+    col(BLUE); txt(nm,nx,hasRag?mid-0.2:mid+1.1);
+    if(hasRag){ font(7,'normal'); col('#777777'); txt(emit.rag,nx,mid+2.6); }
+    font(9,'bold'); col('#222222'); txt(right,ix1,mid-0.3,'right');
+    font(6.5,'normal'); col('#888888'); txt('VALIDO SOLO NEI PUNTI ADERENTI',ix1,mid+2.4,'right');
+    cy+=hh; hline(x+0.4,x+CW-0.4,cy,BLUE,2.5*PX); cy+=2.5*PX;
+
+    // 2) TITOLO ───────────────
+    var tH=Math.max(v.int==='nominale'?9:6, clLogo?(22+2+8)*PX:(clNome?5:0))+10*PX;
+    font(13,'bold'); col('#111111'); txt('BUONO '+kind,ix0,cy+5*PX+4);
+    if(v.int==='nominale'){ font(8,'normal'); col('#444444'); txt('Intestato a: ',ix0,cy+5*PX+7.4); var w0=tw('Intestato a: '); font(8,'bold'); col('#111111'); txt(v.name||'',ix0+w0,cy+5*PX+7.4); }
+    if(clLogo&&_logoMini[clLogo]){
+      font(6.5,'bold'); var nW=Math.min(tw(clNome),30), bw=Math.max(nW,55*PX);
+      var bx=ix1-bw;
+      putLogo(clLogo,bx,cy+5*PX,bw,22*PX,'center');
+      col('#444444'); txt(clNome,bx+bw/2,cy+5*PX+22*PX+2.6,'center');
+    } else if(clNome){ font(8,'bold'); col(BLUE); txt(clNome,ix1,cy+tH/2+1,'right'); }
+    cy+=tH; hline(x+0.4,x+CW-0.4,cy,LINE,0.26,true);
+
+    // 3) IMPORTO | CARBURANTE ───────────────
+    var aH=14.4+(v.bal<v.amt?1.8:0);
+    font(6,'bold'); col('#888888'); txt('IMPORTO',ix0,cy+3.2);
+    font(30,'bold'); col('#111111'); txt('€'+v.amt,ix0,cy+10.6);
+    if(v.bal<v.amt){ font(7,'bold'); col('#c0392b'); txt('Saldo: €'+Number(v.bal).toFixed(2),ix0,cy+13.6); }
+    font(6,'bold'); col('#888888'); txt('CARBURANTE',ix1,cy+3.2,'right');
+    font(14,'bold'); col('#111111'); txt(String(v.fuel||'').toUpperCase(),ix1,cy+7.0,'right');
+    font(7,'bold'); var d1=fmtDate(v.created); var wd=tw(d1);
+    txt(d1,ix1,cy+9.7,'right'); font(7,'normal'); col('#555555'); txt('EMESSO IL: ',ix1-wd,cy+9.7,'right');
+    font(7,'bold'); col('#c0392b'); txt('VALIDO FINO AL: '+fmtDate(v.exp),ix1,cy+12.0,'right');
+    cy+=aH; hline(x+0.4,x+CW-0.4,cy,LINE,0.26,true);
+
+    // 4) PUNTI VENDITA ───────────────
+    if(pdvList.length){
+      var py=cy+4*PX;
+      var start=cy;
+      var tmpY=py+7*PX; // titolo
+      // altezza calcolata disegnando dopo: prima misura
+      var lh=7.5*1.35*PX+0.5, yy=tmpY+1.3;
+      var heights=0;
+      pdvList.forEach(function(p){
+        var s='• '+p.nome+(p.ind?' — '+p.ind:'')+(p.tel?' — Tel: '+p.tel:'');
+        font(7.5,'normal'); heights+=doc.splitTextToSize(_pdfClean(s),iw).length*lh;
+      });
+      var pH=4*PX+6.5*PX+2.7*PX+heights+4*PX;
+      fill('#f8f9fc'); doc.rect(x+0.4,cy,CW-0.8,pH,'F');
+      font(6.5,'bold'); col(BLUE); txt('PUNTI VENDITA ADERENTI',ix0,cy+4*PX+2.4);
+      var ly=cy+4*PX+6.5*PX+2.7*PX+2.2;
+      pdvList.forEach(function(p){
+        var toks=[{s:'•',b:false},{s:p.nome||'',b:true}];
+        var rest=(p.ind?'— '+p.ind+' ':'')+(p.tel?'— Tel: '+p.tel:'');
+        if(rest) toks.push({s:rest,b:false});
+        ly=flow(toks,ix0,ly,iw,lh,7.5);
+      });
+      cy+=pH; hline(x+0.4,x+CW-0.4,cy,LINE,1*PX*1.0);
+    }
+
+    // 5) MESSAGGIO LEGALE ───────────────
+    if(v.msg){
+      var lines=String(v.msg).split('\n').map(function(l){return l.trim();}).filter(Boolean);
+      font(7,'italic'); col('#666666');
+      var wrapped=[]; lines.forEach(function(l){ wrapped=wrapped.concat(doc.splitTextToSize(_pdfClean(l),iw)); });
+      var mlh=7*1.6*PX, mH=8*PX+wrapped.length*mlh;
+      wrapped.forEach(function(l,i){ doc.text(l,ix0,cy+4*PX+2.1+i*mlh); });
+      cy+=mH; hline(x+0.4,x+CW-0.4,cy,LINE,1*PX);
+    }
+
+    // 6) CODICE + QR ───────────────
+    var QBOX=(75+4+3)*PX, QIN=75*PX;
+    font(6,'bold'); col('#888888'); txt('CODICE VOUCHER',ix0,cy+9*PX+1.6);
+    font(15,'bold','courier'); col(BLUE); txt(v.id,ix0,cy+9*PX+7.2);
+    var qx=ix1-QBOX, qy=cy+9*PX;
+    draw(LINE); doc.setLineWidth(1.5*PX); doc.roundedRect(qx,qy,QBOX,QBOX,1,1,'S');
+    try{
+      var mods=qrModules(makeQrData(v)), n=mods.length, cs=(QBOX-2*3.5*PX)/n, qx0=qx+3.5*PX, qy0=qy+3.5*PX;
+      fill(BLUE);
+      for(var r=0;r<n;r++){
+        var c=0;
+        while(c<n){
+          if(mods[r][c]){ var s=c; while(c<n&&mods[r][c]) c++; doc.rect(qx0+s*cs,qy0+r*cs,(c-s)*cs+0.01,cs+0.01,'F'); }
+          else c++;
+        }
+      }
+    }catch(e){ console.warn('QR',v.id,e); }
+    cy+=9*PX+QBOX+4*PX;
+
+    // 7) BARCODE ───────────────
+    var bcW=0.92*(CW-1.06-16*PX), bcX=x+CW/2-bcW/2, barH=7.4;
+    try{
+      var o={}; JsBarcode(o,makeBarcodeData(v),{format:'CODE128',margin:0});
+      var enc=o.encodings&&o.encodings[0], bits=enc?enc.data:'';
+      var mw=bcW/bits.length; fill('#111111');
+      var i=0; while(i<bits.length){ if(bits[i]==='1'){ var j=i; while(j<bits.length&&bits[j]==='1') j++; doc.rect(bcX+i*mw,cy+4*PX,(j-i)*mw+0.005,barH,'F'); i=j; } else i++; }
+      font(8,'normal','courier'); col('#111111'); txt(makeBarcodeData(v),x+CW/2,cy+4*PX+barH+2.6,'center');
+    }catch(e){ console.warn('BC',v.id,e); }
+    var bH=4*PX+barH+3.2+5*PX; cy+=bH; hline(x+0.4,x+CW-0.4,cy,LINE,1*PX);
+
+    // 8) FOOTER ───────────────
+    var fy=cy+6*PX;
+    var eL=emitLogo&&_logoMini[emitLogo]?emitLogo:null;
+    var lW=eL?30*PX*2.2:0; // spazio logo
+    var fl=[];
+    fl.push({t:emit.rag||emit.nome||'',px:8,b:true,c:'#111111'});
+    if(emit.ind) fl.push({t:emit.ind+(emit.cit?' — '+emit.cit:''),px:7});
+    if(emit.piva) fl.push({t:'P.IVA: '+emit.piva,px:7});
+    if(emit.tel||emit.email) fl.push({t:(emit.tel?'T. '+emit.tel:'')+(emit.tel&&emit.email?' — ':'')+(emit.email||''),px:7});
+    var flh=7*1.7*PX, fy2=fy;
+    var maxFW=iw-(eL?75*PX+4:0);
+    fl.forEach(function(L,i){
+      font(L.px,L.b?'bold':'normal'); col(L.c||'#333333');
+      var ls=doc.splitTextToSize(_pdfClean(L.t),maxFW);
+      ls.forEach(function(s){ doc.text(s,ix0,fy2+2.3); fy2+=flh; });
+    });
+    var fH=Math.max(fy2-fy,30*PX);
+    if(eL) putLogo(eL,ix1-75*PX,fy+(fH-30*PX)/2,75*PX,30*PX,'right');
+    else { font(10,'bold'); col(BLUE); txt(emit.nome||'',ix1,fy+fH/2+1,'right'); }
+    font(6,'normal'); col('#bbbbbb'); txt('Generato con FuelPass',ix1,fy+fH+4*PX+1.4,'right');
+
+    // bordo esterno arrotondato (sopra tutto)
+    draw(LINE); doc.setLineWidth(2*PX); doc.roundedRect(x,y,CW,CH,10*PX,10*PX,'S');
+  }
+
+  // pre-riduci i loghi una sola volta (con dimensioni)
+  var logos={};
+  vouchers.forEach(function(v){ var a=stazioneLogo(v.emitId), b=clienteLogo(v.clienteId); if(a)logos[a]=1; if(b)logos[b]=1; });
+  Promise.all(Object.keys(logos).map(shrinkLogo)).then(function(){
+    var total=vouchers.length, idx=0;
+    function step(){
+      var t0=Date.now();
+      while(idx<total && Date.now()-t0<150){
+        var pos=idx%4;
+        if(pos===0 && idx>0) doc.addPage();
+        var cx=X0+(pos%2)*(CW+GAP), cy=Y0+Math.floor(pos/2)*(CH+GAP);
+        try{ drawVoucher(vouchers[idx],cx,cy); }catch(e){ console.error('voucher',vouchers[idx].id,e); }
+        idx++;
+      }
+      if(idx<total){ showToast('Generazione PDF: '+idx+' di '+total+'...','info'); setTimeout(step,0); return; }
+      var fname='voucher_'+today()+'_'+total+'pz.pdf';
+      doc.save(fname);
+      showToast('PDF salvato: '+fname+' ('+Math.ceil(total/4)+' pagine)','ok');
+      if(onDone)onDone();
+    }
+    step();
+  });
+}
+
 function _printVouchersReady(vouchers,saveAsPdf){
   if(!vouchers||!vouchers.length){showToast('Nessun voucher selezionato','err');return;}
+  if(saveAsPdf && typeof jspdf!=='undefined' && typeof QRCode!=='undefined' && typeof JsBarcode!=='undefined'){ generatePdfVector(vouchers); return; }
   var pa=document.getElementById('printArea');
   pa.style.display='block';pa.innerHTML='';
   var out='';
