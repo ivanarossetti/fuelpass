@@ -3568,7 +3568,7 @@ function printSingle(savePdf){if(_qrV)printVouchers([_qrV],savePdf);closeM('qrMo
 function buildVoucherHTML(v){
   var pdvList=getPdv().filter(function(p){return(v.pdvs||[]).indexOf(p.id)>-1;});
   var emit=stazioneObj(v.emitId)||{};
-  var emitLogo=stazioneLogo(v.emitId);
+  var emitLogo=miniLogo(stazioneLogo(v.emitId));
   var clienteNome=clienteName(v.clienteId)||'';
   var bcId='bc_'+v.id;
   var qrId='qr_'+v.id;
@@ -3601,7 +3601,7 @@ function buildVoucherHTML(v){
     +'</div></div>';
 
   // TITOLO
-  var clLg = clienteLogo(v.clienteId);
+  var clLg = miniLogo(clienteLogo(v.clienteId));
   var clNm = clienteNome || '';
   var clienteRight = '';
   if(clLg){
@@ -3681,7 +3681,44 @@ function buildVoucherHTML(v){
 // ══════════════════════════════════════════════════════
 // PRINT VOUCHERS (4 per pagina A4)
 // ══════════════════════════════════════════════════════
+// ── Logo ridotti: ogni logo viene ridimensionato UNA volta (max 300x140px) e riusato in tutti i voucher.
+// Evita di duplicare logo enormi (base64) in centinaia di voucher e saturare la memoria.
+var _logoMini={};
+function miniLogo(src){ return (src&&_logoMini[src])||src; }
+function shrinkLogo(src){
+  return new Promise(function(res){
+    if(!src||_logoMini[src]){res();return;}
+    var im=new Image();
+    im.onload=function(){
+      try{
+        var r=Math.min(1,300/im.width,140/im.height);
+        var c=document.createElement('canvas');
+        c.width=Math.max(1,Math.round(im.width*r));
+        c.height=Math.max(1,Math.round(im.height*r));
+        c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+        _logoMini[src]=c.toDataURL('image/png');
+      }catch(e){ console.warn('shrinkLogo',e); }
+      res();
+    };
+    im.onerror=function(){res();};
+    if(src.indexOf('data:')!==0) im.crossOrigin='anonymous';
+    im.src=src;
+  });
+}
+
 function printVouchers(vouchers,saveAsPdf){
+  if(!vouchers||!vouchers.length){showToast('Nessun voucher selezionato','err');return;}
+  var logos={};
+  vouchers.forEach(function(v){
+    var a=stazioneLogo(v.emitId), b=clienteLogo(v.clienteId);
+    if(a)logos[a]=1; if(b)logos[b]=1;
+  });
+  Promise.all(Object.keys(logos).map(shrinkLogo)).then(function(){
+    _printVouchersReady(vouchers,saveAsPdf);
+  });
+}
+
+function _printVouchersReady(vouchers,saveAsPdf){
   if(!vouchers||!vouchers.length){showToast('Nessun voucher selezionato','err');return;}
   var pa=document.getElementById('printArea');
   pa.style.display='block';pa.innerHTML='';
