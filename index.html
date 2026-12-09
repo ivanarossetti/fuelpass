@@ -2595,6 +2595,12 @@ function stPrint(saveAsPdf){
   var ids=Array.from(document.querySelectorAll('.st-ck:checked')).map(function(ck){return ck.value;});
   if(!ids.length){showToast('Seleziona almeno un voucher','err');return;}
   var vs=getVouchersByUser().filter(function(v){return ids.indexOf(v.id)>-1;});
+  // Ordina per numero prima di stampare
+  vs.sort(function(a,b){
+    var na=parseInt(a.id.replace(/[^0-9]/g,''))||0;
+    var nb=parseInt(b.id.replace(/[^0-9]/g,''))||0;
+    return na-nb;
+  });
   printVouchers(vs,saveAsPdf);
   addLog('print','Stampa '+vs.length+' voucher');
 }
