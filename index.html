@@ -5865,7 +5865,7 @@ function stampaRepVoucher(){
         perBenef[bn].saldo += parseFloat(v.bal||0);
       });
       var bArr = Object.keys(perBenef).sort();
-      subtotHTML = '<div style="margin-top:14px;"><div style="font-size:10px;font-weight:700;color:#003DA5;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px;border-bottom:2px solid #003DA5;padding-bottom:3px;">Riepilogo per Beneficiario</div>'
+      subtotHTML = '<div class="keep" style="margin-top:14px;page-break-inside:avoid;"><div style="font-size:10px;font-weight:700;color:#003DA5;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px;border-bottom:2px solid #003DA5;padding-bottom:3px;">Riepilogo per Beneficiario</div>'
         +'<table style="width:100%;border-collapse:collapse;">'
         +'<thead><tr><th style="background:#EBF1FB;padding:4px 8px;font-size:9px;text-align:left;color:#003DA5;">Beneficiario</th>'
         +'<th style="background:#EBF1FB;padding:4px 8px;font-size:9px;text-align:center;color:#003DA5;">N. Voucher</th>'
@@ -5892,9 +5892,9 @@ function stampaRepVoucher(){
 
     // MONTAR O PDF — usando estilos inline para máxima compatibilidade
     var pdfHTML =
-      '<div id="printContent" style="padding:12mm 15mm;font-family:Inter,Arial,Helvetica,sans-serif;color:#1F2937;font-size:10px;line-height:1.4;">'
+      '<div id="printContent" style="padding:0 2mm;font-family:Inter,Arial,Helvetica,sans-serif;color:#1F2937;font-size:10px;line-height:1.4;">'
       // Header \u2014 logo + t\u00edtulo + info cliente numa \u00fanica banda
-      +'<table style="width:100%;border-collapse:collapse;margin-bottom:10px;"><tr>'
+      +'<table style="width:100%;border-collapse:collapse;margin-bottom:5px;"><tr>'
         +'<td style="vertical-align:middle;width:44px;">'
           +'<span style="display:inline-block;background:#003DA5;color:#fff;border-radius:6px;padding:5px 10px;font-size:15px;font-weight:900;letter-spacing:.04em;">FP</span>'
         +'</td>'
@@ -5907,7 +5907,7 @@ function stampaRepVoucher(){
           +'<br/><span style="font-size:10px;color:#6B7280;">'+vs.length+' voucher &nbsp;|&nbsp; Totale: <strong style="color:#1F2937;">\u20ac'+totValore.toFixed(2)+'</strong> &nbsp;|&nbsp; Saldo: <strong style="color:#003DA5;">\u20ac'+totSaldo.toFixed(2)+'</strong></span>'
         +'</td>'
       +'</tr></table>'
-      +'<div style="border-top:3px solid #003DA5;margin-bottom:10px;"></div>'
+      +'<div style="border-top:3px solid #003DA5;margin-bottom:5px;"></div>'
       // Tabela
       +'<table style="width:100%;border-collapse:collapse;">'
         +'<thead><tr>'+thCells+'</tr></thead>'
@@ -5926,9 +5926,12 @@ function stampaRepVoucher(){
       +'<title></title>'
       +'<style>'
       +'*{box-sizing:border-box;margin:0;padding:0;}'
-      +'@page{margin:10mm;size:A4 portrait;}'
+      +'@page{margin:8mm 10mm;size:A4 portrait;}'
       +'body{font-family:Inter,Arial,Helvetica,sans-serif;background:#fff;color:#1F2937;font-size:10px;line-height:1.4;}'
       +'table{border-collapse:collapse;width:100%;}'
+      +'thead{display:table-header-group;}'
+      +'tr{page-break-inside:avoid;}'
+      +'.keep{page-break-inside:avoid;}'
       +'</style>'
       +'</head><body>'
       + pdfHTML
