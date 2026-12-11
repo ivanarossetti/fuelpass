@@ -5557,6 +5557,26 @@ function pgRepStorico(el){
 // ══════════════════════════════════════════════════════
 // RELATÓRIO 1 — VOUCHER EMESSI (configurável)
 // ══════════════════════════════════════════════════════
+// Subtotale per beneficiario: riga sotto l'ultimo voucher di ogni gruppo consecutivo dello stesso beneficiario.
+function repBenKey(v){ return (v.name||'').toLowerCase().trim(); }
+function repSubRow(ids,name,run,st){
+  // st = {base:'stile comune', lab:'stile etichetta', val:'stile valori'}
+  var iV=ids.indexOf('valore'), iS=ids.indexOf('saldo');
+  var first=[iV,iS].filter(function(x){return x>=0;}).sort(function(a,b){return a-b;})[0];
+  var label='Subtotale '+(name||'\u2014')+' \u2014 '+run.n+' voucher';
+  if(first===undefined) return '<tr><td colspan="'+ids.length+'" style="'+st.base+st.lab+'">'+escH(label)+': \u20ac'+run.a.toFixed(2)+'</td></tr>';
+  var cells='';
+  if(first>0) cells+='<td colspan="'+first+'" style="'+st.base+st.lab+'">'+escH(label)+'</td>';
+  for(var k=first;k<ids.length;k++){
+    var t='';
+    if(ids[k]==='valore') t='\u20ac'+run.a.toFixed(2);
+    else if(ids[k]==='saldo') t='\u20ac'+run.b.toFixed(2);
+    if(first===0&&k===0) t='Subtot. '+t;
+    cells+='<td style="'+st.base+st.val+'">'+t+'</td>';
+  }
+  return '<tr>'+cells+'</tr>';
+}
+
 function renderRepVoucher(c){
   var cs = getClientiByUser();
   var vs = getVouchersByUser();
@@ -5612,7 +5632,7 @@ function renderRepVoucher(c){
     {id:'stato',          lbl:'Stato'},
     {id:'pdv',            lbl:'PdV Autorizzati'},
     {id:'note',           lbl:'Note'},
-    {id:'tot_benef',     lbl:'Tot. Beneficiario'},
+    {id:'tot_benef',     lbl:'Subtotale per beneficiario'},
   ];
   var campiHtml = '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px 12px;">'
     + campiConf.map(function(f){
@@ -5624,10 +5644,13 @@ function renderRepVoucher(c){
     + '</div>';
 
   // Construir tabela
-  var thCells = campiConf.filter(function(f){return campiChecked[f.id]!==false;})
+  var thCells = campiConf.filter(function(f){return campiChecked[f.id]!==false && f.id!=='tot_benef';})
     .map(function(f){return '<th>'+escH(f.lbl)+'</th>';}).join('');
 
-  var rows = lista.map(function(v){
+  var showSub = campiChecked.tot_benef!==false;
+  var visIds = campiConf.filter(function(f){return campiChecked[f.id]!==false && f.id!=='tot_benef';}).map(function(f){return f.id;});
+  var _run = {n:0,a:0,b:0};
+  var rows = lista.map(function(v,i){
     var st  = vSt(v);
     var cl  = getClienti().find(function(c){return c.id===v.clienteId;})||{};
     var cells = '';
@@ -5646,14 +5669,17 @@ function renderRepVoucher(c){
     }
     if(campiChecked.pdv)  cells += '<td style="font-size:10px;color:var(--gr);">'+(v.pdvs&&v.pdvs.length?v.pdvs.join(', '):'Tutti')+'</td>';
     if(campiChecked.note) cells += '<td style="font-size:11px;color:var(--gr);">'+escH(v.notes||'—')+'</td>';
-    if(campiChecked.tot_benef){
-      // Calcular total emitido para este beneficiário
-      var benefName = (v.name||'').toLowerCase().trim();
-      var totBenef = lista.filter(function(vb){return (vb.name||'').toLowerCase().trim()===benefName;})
-        .reduce(function(s,vb){return s+parseFloat(vb.amt||0);},0);
-      cells += '<td style="text-align:right;font-weight:700;color:#003DA5;">\u20ac'+totBenef.toFixed(2)+'</td>';
+    var out = '<tr>'+cells+'</tr>';
+    _run.n++; _run.a+=parseFloat(v.amt||0); _run.b+=parseFloat(v.bal||0);
+    var nx = lista[i+1];
+    if(showSub && (!nx || repBenKey(nx)!==repBenKey(v))){
+      out += repSubRow(visIds, v.name||'\u2014', _run, {
+        base:'background:#EBF1FB;border-top:1px solid #7a9cc6;border-bottom:2px solid #7a9cc6;font-weight:700;',
+        lab:'text-align:right;color:#003DA5;font-size:11px;',
+        val:'text-align:right;color:#003DA5;'});
+      _run = {n:0,a:0,b:0};
     }
-    return '<tr>'+cells+'</tr>';
+    return out;
   }).join('');
 
   var totValore = lista.reduce(function(s,v){return s+parseFloat(v.amt||0);},0);
@@ -5696,7 +5722,7 @@ function renderRepVoucher(c){
         ? '<div style="padding:40px;text-align:center;color:var(--gr);">Nessun voucher trovato con i filtri selezionati.</div>'
         : (function(){
             // Calcular colSpan dinâmico para o rodapé
-            var cols = campiConf.filter(function(f){return campiChecked[f.id]!==false;});
+            var cols = campiConf.filter(function(f){return campiChecked[f.id]!==false && f.id!=='tot_benef';});
             var nCols = cols.length;
             // Encontrar índices das colunas valore e saldo
             var colIds = cols.map(function(f){return f.id;});
@@ -5770,6 +5796,10 @@ function stampaRepVoucher(){
       return el ? el.checked : false;
     });
 
+    // tot_benef non e' piu' una colonna: attiva le righe di subtotale
+    var showSub = campiAtivi.indexOf('tot_benef') > -1;
+    campiAtivi = campiAtivi.filter(function(k){return k!=='tot_benef';});
+
     // Se nenhum campo seleccionado, usar default
     if(campiAtivi.length===0){
       campiAtivi = ['numero','beneficiario','valore','saldo','stato'];
@@ -5779,14 +5809,15 @@ function stampaRepVoucher(){
       numero:'N. Voucher', cliente:'Cliente', beneficiario:'Beneficiario',
       data_emissione:'Emissione', data_scadenza:'Scadenza',
       valore:'Valore', saldo:'Saldo', carburante:'Carburante',
-      stato:'Stato', note:'Note', tot_benef:'Tot. Beneficiario'
+      stato:'Stato', note:'Note'
     };
 
     var thCells = campiAtivi.map(function(k){
-      var align = (k==='valore'||k==='saldo'||k==='tot_benef') ? 'text-align:right;' : 'text-align:left;';
+      var align = (k==='valore'||k==='saldo') ? 'text-align:right;' : 'text-align:left;';
       return '<th style="background:#003DA5;color:#fff;padding:6px 8px;font-size:9px;'+align+'letter-spacing:.04em;">'+lbl[k]+'</th>';
     }).join('');
 
+    var _run = {n:0,a:0,b:0};
     var rows = vs.map(function(v,i){
       var st = vSt(v);
       var vcl = getClienti().find(function(c){return c.id===v.clienteId;})||{};
@@ -5805,13 +5836,18 @@ function stampaRepVoucher(){
         if(k==='carburante')     cells += '<td style="'+style+'">'+escH(v.fuel||'\u2014')+'</td>';
         if(k==='stato')          cells += '<td style="'+style+'"><span style="font-size:9px;font-weight:600;">'+(stLbl[st]||st)+'</span></td>';
         if(k==='note')           cells += '<td style="'+style+'color:#6B7280;">'+escH(v.notes||'')+'</td>';
-        if(k==='tot_benef'){
-          var bn = (v.name||'').toLowerCase().trim();
-          var tb = vs.filter(function(x){return (x.name||'').toLowerCase().trim()===bn;}).reduce(function(s,x){return s+parseFloat(x.amt||0);},0);
-          cells += '<td style="'+style+'text-align:right;font-weight:700;color:#003DA5;">\u20ac'+tb.toFixed(2)+'</td>';
-        }
       });
-      return '<tr>'+cells+'</tr>';
+      var out = '<tr>'+cells+'</tr>';
+      _run.n++; _run.a+=parseFloat(v.amt||0); _run.b+=parseFloat(v.bal||0);
+      var nx = vs[i+1];
+      if(showSub && (!nx || repBenKey(nx)!==repBenKey(v))){
+        out += repSubRow(campiAtivi, v.name||'\u2014', _run, {
+          base:'padding:5px 8px;font-size:10px;background:#EBF1FB;border-top:1px solid #7a9cc6;border-bottom:2px solid #7a9cc6;font-weight:700;',
+          lab:'text-align:right;color:#003DA5;',
+          val:'text-align:right;color:#003DA5;'});
+        _run = {n:0,a:0,b:0};
+      }
+      return out;
     }).join('');
 
     var totValore = vs.reduce(function(s,v){return s+parseFloat(v.amt||0);},0);
@@ -5819,7 +5855,7 @@ function stampaRepVoucher(){
 
     // Subtotais por beneficiário
     var subtotHTML = '';
-    if(campiAtivi.indexOf('tot_benef') > -1){
+    if(showSub){
       var perBenef = {};
       vs.forEach(function(v){
         var bn = (v.name||'\u2014').trim();
